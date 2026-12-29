@@ -1,3 +1,4 @@
+
 package com.avgamepad.engine
 
 import android.content.Context
@@ -5,10 +6,13 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.view.InputDevice
 
-/** Read-only inventory of USB peripherals and Android's input-device registry.
- * This scanner does not claim USB interfaces, read reports, create virtual devices,
- * or change the existing Root/Shizuku input engine.
+/**
+ * Read-only USB and Android input-device scanner.
+ *
+ * This scanner does not claim USB interfaces, read HID reports,
+ * create virtual devices, or modify the existing Root/Shizuku engine.
  */
+
 data class UsbPeripheralInfo(
     val usbPath: String,
     val usbDeviceId: Int,
@@ -39,42 +43,96 @@ data class UsbScanResult(
 )
 
 object UsbControllerScanner {
+
     fun scan(context: Context): UsbScanResult {
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        val usb = usbManager.deviceList.values
-            .sortedWith(compareBy<UsbDevice>({ it.deviceName }, { it.deviceId }))
-            .map { it.toInfo() }
 
-        val input = InputDevice.getDeviceIds().mapNotNull { id ->
-            InputDevice.getDevice(id)?.let { d ->
-                val sources = d.sources
-                AndroidInputInfo(
-                    id = d.id,
-                    name = d.name,
-                    descriptor = d.descriptor,
-                    vendorId = d.vendorId,
-                    productId = d.productId,
-                    sources = "0x%08x".format(sources),
-                    isGamepad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD,
-                    isJoystick = (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK,
-                    isVirtual = d.isVirtual,
+        val usbManager =
+            context.getSystemService(Context.USB_SERVICE) as UsbManager
+
+        val usbDevices: List<UsbPeripheralInfo> =
+            usbManager.deviceList.values
+                .toList()
+                .sortedWith(
+                    compareBy<UsbDevice>(
+                        { device -> device.deviceName },
+                        { device -> device.deviceId }
+                    )
                 )
-            }
-        }.sortedBy { it.id }
+                .map { device: UsbDevice ->
+                    device.toInfo()
+                }
 
-        return UsbScanResult(usb, input)
+        val inputIds: List<Int> =
+            InputDevice.getDeviceIds().toList()
+
+        val inputDevices: List<AndroidInputInfo> =
+            inputIds
+                .mapNotNull { inputId: Int ->
+                    val device: InputDevice? =
+                        InputDevice.getDevice(inputId)
+
+                    if (device == null) {
+                        null
+                    } else {
+                        val sources: Int = device.sources
+
+                        AndroidInputInfo(
+                            id = device.id,
+                            name = device.name,
+                            descriptor = device.descriptor,
+                            vendorId = device.vendorId,
+                            productId = device.productId,
+                            sources = "0x%08x".format(sources),
+
+                            isGamepad =
+                                (sources and InputDevice.SOURCE_GAMEPAD) ==
+                                    InputDevice.SOURCE_GAMEPAD,
+
+                            isJoystick =
+                                (sources and InputDevice.SOURCE_JOYSTICK) ==
+                                    InputDevice.SOURCE_JOYSTICK,
+
+                            isVirtual = device.isVirtual,
+                        )
+                    }
+                }
+                .sortedBy { info: AndroidInputInfo ->
+                    info.id
+                }
+
+        return UsbScanResult(
+            usbDevices = usbDevices,
+            inputDevices = inputDevices
+        )
     }
 
     private fun UsbDevice.toInfo(): UsbPeripheralInfo {
-        val names = (0 until interfaceCount).map { index ->
-            val intf = getInterface(index)
-            "#${intf.id} class=${intf.interfaceClass} sub=${intf.interfaceSubclass} proto=${intf.interfaceProtocol}"
-        }
-        val hid = (0 until interfaceCount).any { getInterface(it).interfaceClass == 3 }
-        val label = listOfNotNull(
-            productName?.takeIf { it.isNotBlank() },
-            manufacturerName?.takeIf { it.isNotBlank() },
-        ).distinct().joinToString(" — ").ifBlank { "USB device" }
+
+        val interfaceNames: List<String> =
+            (0 until interfaceCount).map { index: Int ->
+
+                val usbInterface = getInterface(index)
+
+                "#${usbInterface.id} " +
+                    "class=${usbInterface.interfaceClass} " +
+                    "sub=${usbInterface.interfaceSubclass} " +
+                    "proto=${usbInterface.interfaceProtocol}"
+            }
+
+        val hasHidInterface: Boolean =
+            (0 until interfaceCount).any { index: Int ->
+                getInterface(index).interfaceClass == 3
+            }
+
+        val label: String =
+            listOfNotNull(
+                productName?.takeIf { name -> name.isNotBlank() },
+                manufacturerName?.takeIf { name -> name.isNotBlank() }
+            )
+                .distinct()
+                .joinToString(" — ")
+                .ifBlank { "USB device" }
+
         return UsbPeripheralInfo(
             usbPath = deviceName,
             usbDeviceId = deviceId,
@@ -83,8 +141,9 @@ object UsbControllerScanner {
             displayName = label,
             manufacturer = manufacturerName.orEmpty(),
             product = productName.orEmpty(),
-            interfaces = names.joinToString("; ").ifBlank { "No interfaces reported" },
-            hasHidInterface = hid,
+            interfaces = interfaceNames.joinToString("; ")
+                .ifBlank { "No interfaces reported" },
+            hasHidInterface = hasHidInterface,
         )
     }
 }
